@@ -156,7 +156,7 @@ async fn run_plaintext_phase(
                 let tls_info = TlsInfo {
                     version: server_conn
                         .protocol_version()
-                        .map(|v| format!("{:?}", v))
+                        .map(|v| format!("{v:?}"))
                         .unwrap_or_else(|| "unknown".into()),
                     cipher: server_conn
                         .negotiated_cipher_suite()
@@ -406,7 +406,7 @@ where
             match db.insert_email(peer.ip(), tls_info, from, to, ehlo_domain, &data).await {
                 Ok(id) => {
                     tracing::info!(db_id = id, size = data.len(), from, to, "message stored");
-                    send(writer, &format!("250 2.0.0 OK, message {} accepted", id)).await?;
+                    send(writer, &format!("250 2.0.0 OK, message {id} accepted")).await?;
                 }
                 Err(e) => {
                     tracing::error!(error = %e, "database insert failed");

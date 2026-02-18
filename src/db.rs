@@ -97,7 +97,7 @@ pub async fn create_pool(config: &DatabaseConfig) -> Result<Pool> {
     let timeout_ms = config.statement_timeout_secs * 1000;
     client
         .execute(
-            &format!("SET statement_timeout = '{}'", timeout_ms),
+            &format!("SET statement_timeout = '{timeout_ms}'"),
             &[],
         )
         .await

@@ -27,7 +27,7 @@ pub fn load_credential(name: &str) -> Result<Zeroizing<Vec<u8>>> {
 pub fn load_credential_string(name: &str) -> Result<Zeroizing<String>> {
     let bytes = load_credential(name)?;
     let s = std::str::from_utf8(&bytes)
-        .with_context(|| format!("credential '{}' is not valid UTF-8", name))?
+        .with_context(|| format!("credential '{name}' is not valid UTF-8"))?
         .trim()
         .to_string();
     Ok(Zeroizing::new(s))
@@ -62,13 +62,12 @@ fn load_dev_credential(name: &str) -> Result<Zeroizing<Vec<u8>>> {
 
     let value = std::env::var(&env_name)
         .with_context(|| format!(
-            "credential '{}' not available: set ${} (value or file path)",
-            name, env_name
+            "credential '{name}' not available: set ${env_name} (value or file path)"
         ))?;
 
     let data = if value.starts_with('/') || value.starts_with("./") {
         std::fs::read(&value)
-            .with_context(|| format!("read credential '{}' from file {}", name, value))?
+            .with_context(|| format!("read credential '{name}' from file {value}"))?
     } else {
         value.into_bytes()
     };

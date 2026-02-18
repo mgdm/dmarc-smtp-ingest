@@ -28,7 +28,7 @@ async fn server_sends_220_banner() {
     let mut c = SmtpClient::connect(srv.addr).await;
 
     let banner = c.read_greeting().await;
-    assert!(starts_with_code(&banner, "220"), "expected 220, got: {}", banner);
+    assert!(starts_with_code(&banner, "220"), "expected 220, got: {banner}");
 
     srv.shutdown();
 }
@@ -57,7 +57,7 @@ async fn helo_returns_250() {
     c.read_greeting().await;
 
     let resp = c.cmd("HELO client.test").await;
-    assert!(starts_with_code(&resp, "250"), "expected 250, got: {}", resp);
+    assert!(starts_with_code(&resp, "250"), "expected 250, got: {resp}");
 
     srv.shutdown();
 }
@@ -77,7 +77,7 @@ async fn ehlo_resets_transaction() {
     // Re-EHLO should reset — second MAIL FROM should be accepted.
     c.ehlo("client.test").await;
     let r2 = c.cmd("MAIL FROM:<sender@example.org>").await;
-    assert!(starts_with_code(&r2, "250"), "expected 250 after re-EHLO, got: {}", r2);
+    assert!(starts_with_code(&r2, "250"), "expected 250 after re-EHLO, got: {r2}");
 
     srv.shutdown();
 }
@@ -94,7 +94,7 @@ async fn mail_before_ehlo_rejected() {
     c.read_greeting().await;
 
     let r = c.cmd("MAIL FROM:<sender@example.org>").await;
-    assert!(starts_with_code(&r, "503"), "expected 503, got: {}", r);
+    assert!(starts_with_code(&r, "503"), "expected 503, got: {r}");
 
     srv.shutdown();
 }
@@ -108,7 +108,7 @@ async fn rcpt_before_mail_rejected() {
     c.ehlo("client.test").await;
 
     let r = c.cmd("RCPT TO:<rcpt@example.com>").await;
-    assert!(starts_with_code(&r, "503"), "expected 503, got: {}", r);
+    assert!(starts_with_code(&r, "503"), "expected 503, got: {r}");
 
     srv.shutdown();
 }
@@ -123,7 +123,7 @@ async fn nested_mail_rejected() {
     c.cmd("MAIL FROM:<sender@example.org>").await;
 
     let r = c.cmd("MAIL FROM:<sender2@example.org>").await;
-    assert!(starts_with_code(&r, "503"), "expected 503 for nested MAIL, got: {}", r);
+    assert!(starts_with_code(&r, "503"), "expected 503 for nested MAIL, got: {r}");
 
     srv.shutdown();
 }
@@ -139,7 +139,7 @@ async fn second_rcpt_rejected() {
     c.cmd("RCPT TO:<rcpt@example.com>").await;
 
     let r = c.cmd("RCPT TO:<rcpt@example.com>").await;
-    assert!(starts_with_code(&r, "452"), "expected 452 for second RCPT, got: {}", r);
+    assert!(starts_with_code(&r, "452"), "expected 452 for second RCPT, got: {r}");
 
     srv.shutdown();
 }
@@ -152,8 +152,8 @@ async fn valid_mail_and_rcpt_sequence_accepted() {
     c.read_greeting().await;
 
     let (mail, rcpt) = c.setup_transaction("sender@example.org", "rcpt@example.com").await;
-    assert!(starts_with_code(&mail, "250"), "MAIL: {}", mail);
-    assert!(starts_with_code(&rcpt, "250"), "RCPT: {}", rcpt);
+    assert!(starts_with_code(&mail, "250"), "MAIL: {mail}");
+    assert!(starts_with_code(&rcpt, "250"), "RCPT: {rcpt}");
 
     srv.shutdown();
 }
@@ -167,7 +167,7 @@ async fn mail_from_null_sender_accepted() {
     c.ehlo("client.test").await;
 
     let r = c.cmd("MAIL FROM:<>").await;
-    assert!(starts_with_code(&r, "250"), "expected 250 for null sender, got: {}", r);
+    assert!(starts_with_code(&r, "250"), "expected 250 for null sender, got: {r}");
 
     srv.shutdown();
 }
@@ -182,7 +182,7 @@ async fn rcpt_to_allowed_exact_address() {
     c.cmd("MAIL FROM:<sender@example.org>").await;
 
     let r = c.cmd("RCPT TO:<rcpt@example.com>").await;
-    assert!(starts_with_code(&r, "250"), "expected 250, got: {}", r);
+    assert!(starts_with_code(&r, "250"), "expected 250, got: {r}");
 
     srv.shutdown();
 }
@@ -198,7 +198,7 @@ async fn rcpt_to_allowed_domain() {
 
     // allowed_domains includes "allowed.example"
     let r = c.cmd("RCPT TO:<anything@allowed.example>").await;
-    assert!(starts_with_code(&r, "250"), "expected 250 for allowed domain, got: {}", r);
+    assert!(starts_with_code(&r, "250"), "expected 250 for allowed domain, got: {r}");
 
     srv.shutdown();
 }
@@ -213,7 +213,7 @@ async fn rcpt_to_rejected_address() {
     c.cmd("MAIL FROM:<sender@example.org>").await;
 
     let r = c.cmd("RCPT TO:<evil@attacker.com>").await;
-    assert!(starts_with_code(&r, "550"), "expected 550, got: {}", r);
+    assert!(starts_with_code(&r, "550"), "expected 550, got: {r}");
 
     srv.shutdown();
 }
@@ -228,7 +228,7 @@ async fn data_before_rcpt_rejected() {
     c.cmd("MAIL FROM:<sender@example.org>").await;
 
     let r = c.cmd("DATA").await;
-    assert!(starts_with_code(&r, "503"), "expected 503 for DATA without RCPT, got: {}", r);
+    assert!(starts_with_code(&r, "503"), "expected 503 for DATA without RCPT, got: {r}");
 
     srv.shutdown();
 }
@@ -246,10 +246,10 @@ async fn successful_message_accepted_and_stored() {
     c.setup_transaction("sender@example.org", "rcpt@example.com").await;
 
     let r = c.cmd("DATA").await;
-    assert!(starts_with_code(&r, "354"), "expected 354, got: {}", r);
+    assert!(starts_with_code(&r, "354"), "expected 354, got: {r}");
 
     let result = c.send_data_body("Subject: test\r\n\r\nHello world").await;
-    assert!(starts_with_code(&result, "250"), "expected 250, got: {}", result);
+    assert!(starts_with_code(&result, "250"), "expected 250, got: {result}");
 
     let emails = db.emails();
     assert_eq!(emails.len(), 1);
@@ -270,11 +270,11 @@ async fn rset_clears_transaction() {
     c.cmd("RCPT TO:<rcpt@example.com>").await;
 
     let rset = c.cmd("RSET").await;
-    assert!(starts_with_code(&rset, "250"), "RSET: {}", rset);
+    assert!(starts_with_code(&rset, "250"), "RSET: {rset}");
 
     // After RSET, DATA should be rejected (no RCPT).
     let r = c.cmd("DATA").await;
-    assert!(starts_with_code(&r, "503"), "expected 503 after RSET, got: {}", r);
+    assert!(starts_with_code(&r, "503"), "expected 503 after RSET, got: {r}");
 
     srv.shutdown();
 }
@@ -295,7 +295,7 @@ async fn message_too_large_rejected() {
     // Send a body that exceeds 100 bytes.
     let big_line = "X".repeat(200);
     let result = c.send_data_body(&big_line).await;
-    assert!(starts_with_code(&result, "552"), "expected 552, got: {}", result);
+    assert!(starts_with_code(&result, "552"), "expected 552, got: {result}");
 
     srv.shutdown();
 }
@@ -312,13 +312,13 @@ async fn dot_unstuffing_preserved_in_stored_body() {
     // Client dot-stuffs a line starting with '.' — the server must de-stuff it.
     // send_data_body prepends an extra '.' for lines starting with '.'.
     let result = c.send_data_body(".dotline").await;
-    assert!(starts_with_code(&result, "250"), "expected 250, got: {}", result);
+    assert!(starts_with_code(&result, "250"), "expected 250, got: {result}");
 
     let emails = db.emails();
     assert_eq!(emails.len(), 1);
     // Stored body should start with a single dot (de-stuffed).
     let body = std::str::from_utf8(&emails[0].raw_message).unwrap();
-    assert!(body.starts_with('.'), "body should start with '.', got: {:?}", body);
+    assert!(body.starts_with('.'), "body should start with '.', got: {body:?}");
 
     srv.shutdown();
 }
@@ -333,8 +333,8 @@ async fn multiple_messages_in_one_session() {
     for i in 0..3 {
         c.setup_transaction("sender@example.org", "rcpt@example.com").await;
         c.cmd("DATA").await;
-        let result = c.send_data_body(&format!("Message {}", i)).await;
-        assert!(starts_with_code(&result, "250"), "msg {}: {}", i, result);
+        let result = c.send_data_body(&format!("Message {i}")).await;
+        assert!(starts_with_code(&result, "250"), "msg {i}: {result}");
     }
 
     assert_eq!(db.emails().len(), 3);
@@ -354,7 +354,7 @@ async fn db_error_returns_4xx() {
     c.cmd("DATA").await;
 
     let result = c.send_data_body("body").await;
-    assert!(starts_with_code(&result, "450"), "expected 450, got: {}", result);
+    assert!(starts_with_code(&result, "450"), "expected 450, got: {result}");
 
     srv.shutdown();
 }
@@ -371,7 +371,7 @@ async fn starttls_before_ehlo_rejected() {
     c.read_greeting().await;
 
     let r = c.cmd("STARTTLS").await;
-    assert!(starts_with_code(&r, "503"), "expected 503, got: {}", r);
+    assert!(starts_with_code(&r, "503"), "expected 503, got: {r}");
 
     srv.shutdown();
 }
@@ -387,7 +387,7 @@ async fn starttls_succeeds_and_full_message_delivered() {
     c.ehlo("client.test").await;
 
     let r = c.cmd("STARTTLS").await;
-    assert!(starts_with_code(&r, "220"), "expected 220 for STARTTLS, got: {}", r);
+    assert!(starts_with_code(&r, "220"), "expected 220 for STARTTLS, got: {r}");
 
     // Upgrade to TLS.
     let client_tls = helpers::tls_fixture::client_tls_config();
@@ -406,7 +406,7 @@ async fn starttls_succeeds_and_full_message_delivered() {
     tls.cmd("RCPT TO:<rcpt@example.com>").await;
     tls.cmd("DATA").await;
     let result = tls.send_data_body("TLS test body").await;
-    assert!(starts_with_code(&result, "250"), "expected 250, got: {}", result);
+    assert!(starts_with_code(&result, "250"), "expected 250, got: {result}");
 
     let emails = db.emails();
     assert_eq!(emails.len(), 1);
@@ -432,7 +432,7 @@ async fn starttls_already_active_rejected() {
     tls.ehlo("client.test").await;
 
     let r = tls.cmd("STARTTLS").await;
-    assert!(starts_with_code(&r, "503"), "expected 503, got: {}", r);
+    assert!(starts_with_code(&r, "503"), "expected 503, got: {r}");
 
     srv.shutdown();
 }
@@ -450,7 +450,7 @@ async fn tls_require_rejects_mail_before_starttls() {
     c.ehlo("client.test").await;
 
     let r = c.cmd("MAIL FROM:<sender@example.org>").await;
-    assert!(starts_with_code(&r, "530"), "expected 530 for MAIL without TLS, got: {}", r);
+    assert!(starts_with_code(&r, "530"), "expected 530 for MAIL without TLS, got: {r}");
 
     srv.shutdown();
 }
@@ -467,7 +467,7 @@ async fn noop_always_accepted() {
     c.read_greeting().await;
 
     let r = c.cmd("NOOP").await;
-    assert!(starts_with_code(&r, "250"), "NOOP: {}", r);
+    assert!(starts_with_code(&r, "250"), "NOOP: {r}");
 
     srv.shutdown();
 }
@@ -480,7 +480,7 @@ async fn quit_closes_connection() {
     c.read_greeting().await;
 
     let r = c.cmd("QUIT").await;
-    assert!(starts_with_code(&r, "221"), "QUIT: {}", r);
+    assert!(starts_with_code(&r, "221"), "QUIT: {r}");
 
     srv.shutdown();
 }
@@ -493,7 +493,7 @@ async fn vrfy_rejected() {
     c.read_greeting().await;
 
     let r = c.cmd("VRFY user").await;
-    assert!(starts_with_code(&r, "252"), "VRFY: {}", r);
+    assert!(starts_with_code(&r, "252"), "VRFY: {r}");
 
     srv.shutdown();
 }
@@ -506,7 +506,7 @@ async fn expn_rejected() {
     c.read_greeting().await;
 
     let r = c.cmd("EXPN list").await;
-    assert!(starts_with_code(&r, "252"), "EXPN: {}", r);
+    assert!(starts_with_code(&r, "252"), "EXPN: {r}");
 
     srv.shutdown();
 }
@@ -529,11 +529,11 @@ async fn too_many_invalid_commands_disconnects() {
     // Send exactly max_invalid_commands unknown commands.
     for _ in 0..2 {
         let r = c.cmd("BOGUSCMD").await;
-        assert!(starts_with_code(&r, "502"), "expected 502: {}", r);
+        assert!(starts_with_code(&r, "502"), "expected 502: {r}");
     }
     // The third invalid command should trigger disconnect with 421.
     let r = c.cmd("BOGUSCMD").await;
-    assert!(starts_with_code(&r, "421"), "expected 421 on third invalid cmd, got: {}", r);
+    assert!(starts_with_code(&r, "421"), "expected 421 on third invalid cmd, got: {r}");
 
     srv.shutdown();
 }
@@ -579,7 +579,7 @@ async fn idle_timeout_closes_connection() {
 
     // The server should have sent a 421 and closed.
     let r = c.read_line().await;
-    assert!(starts_with_code(&r, "421"), "expected 421 idle timeout, got: {}", r);
+    assert!(starts_with_code(&r, "421"), "expected 421 idle timeout, got: {r}");
 
     srv.shutdown();
 }

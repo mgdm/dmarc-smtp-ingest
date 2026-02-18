@@ -203,7 +203,7 @@ fn acquire_dev_listener() -> Result<TcpListener> {
 
     tracing::info!(bind = %bind_addr, "binding listener for development");
     let std_listener = std::net::TcpListener::bind(&bind_addr)
-        .with_context(|| format!("bind development listener on {}", bind_addr))?;
+        .with_context(|| format!("bind development listener on {bind_addr}"))?;
     std_listener
         .set_nonblocking(true)
         .context("set non-blocking")?;

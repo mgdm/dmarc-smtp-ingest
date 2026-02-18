@@ -42,7 +42,7 @@ pub fn build_tls_config(config: &TlsConfig) -> Result<Arc<ServerConfig>> {
     let versions: &[&'static rustls::SupportedProtocolVersion] = match config.min_version.as_str() {
         "1.3" => &[&rustls::version::TLS13],
         "1.2" | "" => &[&rustls::version::TLS13, &rustls::version::TLS12],
-        other => bail!("unsupported tls.min_version: {}", other),
+        other => bail!("unsupported tls.min_version: {other}"),
     };
 
     let tls_config = ServerConfig::builder_with_protocol_versions(versions)

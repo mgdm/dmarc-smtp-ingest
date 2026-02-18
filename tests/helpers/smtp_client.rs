@@ -46,7 +46,7 @@ impl SmtpClient {
     /// Send a raw line (CRLF appended automatically).
     pub async fn send_line(&mut self, line: &str) {
         self.writer
-            .write_all(format!("{}\r\n", line).as_bytes())
+            .write_all(format!("{line}\r\n").as_bytes())
             .await
             .expect("send SMTP line");
         self.writer.flush().await.expect("flush");
@@ -65,7 +65,7 @@ impl SmtpClient {
 
     /// Perform a full EHLO and return all response lines.
     pub async fn ehlo(&mut self, domain: &str) -> Vec<String> {
-        self.send_line(&format!("EHLO {}", domain)).await;
+        self.send_line(&format!("EHLO {domain}")).await;
         self.read_response().await
     }
 
@@ -74,7 +74,7 @@ impl SmtpClient {
     pub async fn send_data_body(&mut self, body: &str) -> String {
         for line in body.lines() {
             let stuffed = if line.starts_with('.') {
-                format!(".{}", line)
+                format!(".{line}")
             } else {
                 line.to_string()
             };
@@ -92,8 +92,8 @@ impl SmtpClient {
         rcpt_to: &str,
     ) -> (String, String) {
         self.ehlo("client.test").await;
-        let mail = self.cmd(&format!("MAIL FROM:<{}>", mail_from)).await;
-        let rcpt = self.cmd(&format!("RCPT TO:<{}>", rcpt_to)).await;
+        let mail = self.cmd(&format!("MAIL FROM:<{mail_from}>")).await;
+        let rcpt = self.cmd(&format!("RCPT TO:<{rcpt_to}>")).await;
         (mail, rcpt)
     }
 }
@@ -152,7 +152,7 @@ impl TlsSmtpClient {
 
     pub async fn send_line(&mut self, line: &str) {
         self.writer
-            .write_all(format!("{}\r\n", line).as_bytes())
+            .write_all(format!("{line}\r\n").as_bytes())
             .await
             .expect("send TLS SMTP line");
         self.writer.flush().await.expect("flush TLS");
@@ -164,14 +164,14 @@ impl TlsSmtpClient {
     }
 
     pub async fn ehlo(&mut self, domain: &str) -> Vec<String> {
-        self.send_line(&format!("EHLO {}", domain)).await;
+        self.send_line(&format!("EHLO {domain}")).await;
         self.read_response().await
     }
 
     pub async fn send_data_body(&mut self, body: &str) -> String {
         for line in body.lines() {
             let stuffed = if line.starts_with('.') {
-                format!(".{}", line)
+                format!(".{line}")
             } else {
                 line.to_string()
             };
