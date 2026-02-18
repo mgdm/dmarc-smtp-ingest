@@ -1,0 +1,16 @@
+[Unit]
+Description=DMARC SMTP Ingestion Socket
+
+[Socket]
+ListenStream=25
+Accept=no
+ReusePort=yes
+NoDelay=yes
+
+# Socket-level rate limiting: if more than 200 connections arrive within
+# 1 second, delay activation of the service.
+TriggerLimitIntervalSec=1s
+TriggerLimitBurst=200
+
+[Install]
+WantedBy=sockets.target

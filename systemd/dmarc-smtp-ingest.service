@@ -1,0 +1,80 @@
+[Unit]
+Description=DMARC SMTP Ingestion Service
+After=network.target postgresql.service
+Requires=dmarc-smtp-ingest.socket
+After=dmarc-smtp-ingest.socket
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/dmarc-smtp-ingest --config /etc/dmarc-ingest/config.toml
+
+# The service sends sd_notify(READY=1) after initialisation is complete
+# (listener fd received, credentials loaded, DB pool opened, sandbox applied).
+WatchdogSec=30
+
+# ── User isolation ──────────────────────────────────────────────────────
+DynamicUser=yes
+User=dmarc-ingest
+
+# ── Credential management ──────────────────────────────────────────────
+# systemd mounts these into a private tmpfs at $CREDENTIALS_DIRECTORY,
+# readable only by the service.  The application reads them at startup
+# and they are automatically cleaned up when the service stops.
+#
+# Create encrypted credentials with:
+#   systemd-creds encrypt /path/to/key.pem /etc/dmarc-ingest/credentials/tls-private-key.cred
+#   echo -n "postgres://..." | systemd-creds encrypt - /etc/dmarc-ingest/credentials/database-url.cred
+#
+# For development without TPM, use LoadCredential (plaintext) instead.
+LoadCredentialEncrypted=tls-private-key:/etc/dmarc-ingest/credentials/tls-private-key.cred
+LoadCredentialEncrypted=database-url:/etc/dmarc-ingest/credentials/database-url.cred
+
+# ── Filesystem ──────────────────────────────────────────────────────────
+# The certificate chain is public data and can be read normally.
+ReadOnlyPaths=/etc/dmarc-ingest/cert.pem /etc/dmarc-ingest/config.toml
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectProc=invisible
+ProcSubset=pid
+
+# ── Network ─────────────────────────────────────────────────────────────
+# No binding needed (socket-activated); only existing fds + DB connection.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SocketBindDeny=any
+
+# ── Capabilities ────────────────────────────────────────────────────────
+# None needed — socket binding is handled by the .socket unit.
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+# ── Syscall filtering ──────────────────────────────────────────────────
+# Belt-and-suspenders with the application-level seccomp filter.
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount @reboot @swap @clock @module @debug @raw-io @cpu-emulation @obsolete
+SystemCallArchitectures=native
+
+# ── Additional hardening ────────────────────────────────────────────────
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+PrivateDevices=yes
+DevicePolicy=closed
+UMask=0077
+
+# ── Restart policy ──────────────────────────────────────────────────────
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
