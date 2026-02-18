@@ -13,13 +13,14 @@
 //!   6. Accept and handle SMTP connections
 //!   7. Graceful shutdown on SIGTERM
 
-mod config;
-mod credentials;
-mod db;
+// Re-use the modules declared in lib.rs.
+use dmarc_smtp_ingest::config;
+use dmarc_smtp_ingest::db;
+use dmarc_smtp_ingest::smtp;
+use dmarc_smtp_ingest::tls;
+
 #[cfg(feature = "systemd")]
 mod sandbox;
-mod smtp;
-mod tls;
 
 use anyhow::{Context, Result};
 #[cfg(feature = "systemd")]
@@ -98,6 +99,7 @@ async fn main() -> Result<()> {
     let db_pool = db::create_pool(&config.database)
         .await
         .context("create database connection pool")?;
+    let db_store = db::PgEmailStore::new(db_pool);
 
     tracing::info!("database pool ready");
 
@@ -166,7 +168,7 @@ async fn main() -> Result<()> {
     });
 
     // Run the accept loop.
-    smtp::server::run(listener, &config, tls_config, db_pool, shutdown_rx).await?;
+    smtp::server::run(listener, &config, tls_config, db_store, shutdown_rx).await?;
 
     tracing::info!("DMARC SMTP ingestion service stopped");
     Ok(())

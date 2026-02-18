@@ -2,7 +2,6 @@
 //! dispatches them to per-connection session handlers.
 
 use anyhow::Result;
-use deadpool_postgres::Pool;
 use rustls::ServerConfig;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -12,6 +11,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
 use crate::config::Config;
+use crate::db::EmailStore;
 use crate::smtp::session::{self, SessionConfig};
 
 /// Run the SMTP accept loop.
@@ -22,7 +22,7 @@ pub async fn run(
     listener: TcpListener,
     config: &Config,
     tls_config: Arc<ServerConfig>,
-    db_pool: Pool,
+    db: Arc<dyn EmailStore>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
     let session_cfg = SessionConfig {
@@ -105,10 +105,10 @@ pub async fn run(
                 // ── Spawn session task ─────────────────────────────────
                 let cfg = session_cfg.clone();
                 let tls = tls_config.clone();
-                let pool = db_pool.clone();
+                let store = db.clone();
 
                 tokio::spawn(async move {
-                    session::handle_session(stream, peer, cfg, tls, pool).await;
+                    session::handle_session(stream, peer, cfg, tls, store).await;
                     drop(permit); // release concurrency slot
                 });
             }

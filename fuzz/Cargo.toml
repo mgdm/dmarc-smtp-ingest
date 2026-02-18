@@ -1,0 +1,52 @@
+[package]
+name = "dmarc-smtp-ingest-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = { version = "0.4", features = ["arbitrary-derive"] }
+arbitrary = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt", "io-util", "macros"] }
+toml = "0.8"
+
+[dependencies.dmarc-smtp-ingest]
+path = ".."
+
+[[bin]]
+name = "fuzz_address_parsing"
+path = "fuzz_targets/fuzz_address_parsing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_split_command"
+path = "fuzz_targets/fuzz_split_command.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_read_data"
+path = "fuzz_targets/fuzz_read_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_recipients_config"
+path = "fuzz_targets/fuzz_recipients_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_toml_config"
+path = "fuzz_targets/fuzz_toml_config.rs"
+test = false
+doc = false
+bench = false

@@ -4,7 +4,6 @@
 //! Stores accepted messages into PostgreSQL.
 
 use anyhow::Result;
-use deadpool_postgres::Pool;
 use rustls::ServerConfig;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -14,7 +13,7 @@ use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
 
 use crate::config::RecipientsConfig;
-use crate::db;
+use crate::db::EmailStore;
 
 /// Metadata about the negotiated TLS session, stored with the email.
 #[derive(Debug, Clone)]
@@ -61,12 +60,12 @@ pub async fn handle_session(
     peer: SocketAddr,
     session_config: SessionConfig,
     tls_config: Arc<ServerConfig>,
-    db_pool: Pool,
+    db: Arc<dyn EmailStore>,
 ) {
     let conn_id = conn_id_short();
     tracing::info!(%conn_id, %peer, "connection accepted");
 
-    let result = run_plaintext_phase(stream, peer, &session_config, &tls_config, &db_pool).await;
+    let result = run_plaintext_phase(stream, peer, &session_config, &tls_config, &db).await;
 
     if let Err(e) = &result {
         tracing::warn!(%conn_id, %peer, error = %e, "session ended with error");
@@ -83,7 +82,7 @@ async fn run_plaintext_phase(
     peer: SocketAddr,
     cfg: &SessionConfig,
     tls_config: &Arc<ServerConfig>,
-    db_pool: &Pool,
+    db: &Arc<dyn EmailStore>,
 ) -> Result<()> {
     // We borrow the TcpStream for async read/write.  If STARTTLS is
     // requested we need to hand ownership of the TcpStream to the TLS
@@ -171,7 +170,7 @@ async fn run_plaintext_phase(
                     "STARTTLS upgrade complete"
                 );
 
-                return run_tls_phase(tls_stream, peer, cfg, db_pool, &tls_info).await;
+                return run_tls_phase(tls_stream, peer, cfg, db, &tls_info).await;
             }
 
             "MAIL" => {
@@ -193,7 +192,7 @@ async fn run_plaintext_phase(
                 }
                 let done = handle_data(
                     &mut reader, &mut writer, &txn, ehlo_domain.as_deref(),
-                    peer, None, cfg, db_pool,
+                    peer, None, cfg, db,
                 ).await?;
                 txn.reset();
                 if done { return Ok(()); }
@@ -232,7 +231,7 @@ async fn run_tls_phase(
     tls_stream: tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
     peer: SocketAddr,
     cfg: &SessionConfig,
-    db_pool: &Pool,
+    db: &Arc<dyn EmailStore>,
     tls_info: &TlsInfo,
 ) -> Result<()> {
     let (rd, wr) = tokio::io::split(tls_stream);
@@ -295,7 +294,7 @@ async fn run_tls_phase(
                 }
                 let done = handle_data(
                     &mut reader, &mut writer, &txn, ehlo_domain.as_deref(),
-                    peer, Some(tls_info), cfg, db_pool,
+                    peer, Some(tls_info), cfg, db,
                 ).await?;
                 txn.reset();
                 if done { return Ok(()); }
@@ -391,7 +390,7 @@ async fn handle_data<R, W>(
     peer: SocketAddr,
     tls_info: Option<&TlsInfo>,
     cfg: &SessionConfig,
-    db_pool: &Pool,
+    db: &Arc<dyn EmailStore>,
 ) -> Result<bool>
 where
     R: AsyncBufReadExt + Unpin,
@@ -404,7 +403,7 @@ where
             let from = txn.mail_from.as_deref().unwrap_or("");
             let to = txn.rcpt_to.as_deref().unwrap_or("");
 
-            match db::insert_email(db_pool, peer.ip(), tls_info, from, to, ehlo_domain, &data).await {
+            match db.insert_email(peer.ip(), tls_info, from, to, ehlo_domain, &data).await {
                 Ok(id) => {
                     tracing::info!(db_id = id, size = data.len(), from, to, "message stored");
                     send(writer, &format!("250 2.0.0 OK, message {} accepted", id)).await?;
@@ -465,7 +464,7 @@ async fn read_line_timeout<R: AsyncBufReadExt + Unpin>(
     }
 }
 
-fn split_command(line: &str) -> (String, &str) {
+pub fn split_command(line: &str) -> (String, &str) {
     match line.find(' ') {
         Some(pos) => (line[..pos].to_uppercase(), line[pos + 1..].trim()),
         None => (line.to_uppercase(), ""),
@@ -476,26 +475,32 @@ fn split_command(line: &str) -> (String, &str) {
 //  Address parsing
 // ═══════════════════════════════════════════════════════════════════════
 
-fn parse_mail_from(args: &str) -> Option<String> {
+pub fn parse_mail_from(args: &str) -> Option<String> {
     let rest = strip_prefix_ci(args, "FROM:")?;
     extract_address(rest)
 }
 
-fn parse_rcpt_to(args: &str) -> Option<String> {
+pub fn parse_rcpt_to(args: &str) -> Option<String> {
     let rest = strip_prefix_ci(args, "TO:")?;
     extract_address(rest)
 }
 
 /// Case-insensitive prefix strip.
-fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&s[prefix.len()..])
+///
+/// Uses `str::get` instead of a bare index slice so that multi-byte Unicode
+/// characters straddling the prefix length boundary cannot cause a panic.
+/// SMTP command arguments are ASCII in practice, but the parser must not
+/// panic on arbitrary input (enforced by the fuzz targets).
+pub fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let candidate = s.get(..prefix.len())?;
+    if candidate.eq_ignore_ascii_case(prefix) {
+        s.get(prefix.len()..)
     } else {
         None
     }
 }
 
-fn extract_address(s: &str) -> Option<String> {
+pub fn extract_address(s: &str) -> Option<String> {
     let s = s.trim();
     if s.starts_with('<') {
         let end = s.find('>')?;
@@ -510,13 +515,14 @@ fn extract_address(s: &str) -> Option<String> {
 //  DATA reading (RFC 5321 §4.5.2 dot-stuffing)
 // ═══════════════════════════════════════════════════════════════════════
 
-enum DataError {
+#[derive(Debug)]
+pub enum DataError {
     TooLarge,
     Timeout,
     Io(std::io::Error),
 }
 
-async fn read_data<R: AsyncBufReadExt + Unpin>(
+pub async fn read_data<R: AsyncBufReadExt + Unpin>(
     reader: &mut R,
     max_size: usize,
     data_timeout: Duration,
@@ -564,4 +570,271 @@ fn conn_id_short() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static CTR: AtomicU64 = AtomicU64::new(0);
     format!("{:08x}", CTR.fetch_add(1, Ordering::Relaxed))
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+//  Unit tests
+// ═══════════════════════════════════════════════════════════════════════
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::BufReader;
+
+    // ── split_command ────────────────────────────────────────────────────
+
+    #[test]
+    fn split_command_with_arg() {
+        let (cmd, arg) = split_command("EHLO mail.example.com");
+        assert_eq!(cmd, "EHLO");
+        assert_eq!(arg, "mail.example.com");
+    }
+
+    #[test]
+    fn split_command_no_arg() {
+        let (cmd, arg) = split_command("QUIT");
+        assert_eq!(cmd, "QUIT");
+        assert_eq!(arg, "");
+    }
+
+    #[test]
+    fn split_command_lowercase_normalised() {
+        let (cmd, arg) = split_command("ehlo mail.example.com");
+        assert_eq!(cmd, "EHLO");
+        assert_eq!(arg, "mail.example.com");
+    }
+
+    #[test]
+    fn split_command_mixed_case_normalised() {
+        let (cmd, arg) = split_command("Ehlo mail.example.com");
+        assert_eq!(cmd, "EHLO");
+        assert_eq!(arg, "mail.example.com");
+    }
+
+    #[test]
+    fn split_command_trims_arg() {
+        // arg is trimmed via split_command's own trim() call
+        let (cmd, arg) = split_command("MAIL  FROM:<a@b.com>");
+        assert_eq!(cmd, "MAIL");
+        assert_eq!(arg, "FROM:<a@b.com>");
+    }
+
+    // ── extract_address ──────────────────────────────────────────────────
+
+    #[test]
+    fn extract_address_angle_brackets() {
+        assert_eq!(extract_address("<a@b.com>"), Some("a@b.com".into()));
+    }
+
+    #[test]
+    fn extract_address_leading_spaces_with_brackets() {
+        assert_eq!(extract_address("  <a@b.com>"), Some("a@b.com".into()));
+    }
+
+    #[test]
+    fn extract_address_unclosed_bracket() {
+        assert_eq!(extract_address("<a@b.com"), None);
+    }
+
+    #[test]
+    fn extract_address_no_bracket() {
+        assert_eq!(extract_address("a@b.com"), Some("a@b.com".into()));
+    }
+
+    #[test]
+    fn extract_address_whitespace_only() {
+        assert_eq!(extract_address("   "), None);
+    }
+
+    #[test]
+    fn extract_address_empty() {
+        assert_eq!(extract_address(""), None);
+    }
+
+    #[test]
+    fn extract_address_empty_angle_brackets() {
+        // Null sender <> — end == 1, so [1..1] == ""
+        assert_eq!(extract_address("<>"), Some("".into()));
+    }
+
+    // ── parse_mail_from ──────────────────────────────────────────────────
+
+    #[test]
+    fn parse_mail_from_standard() {
+        assert_eq!(
+            parse_mail_from("FROM:<sender@example.com>"),
+            Some("sender@example.com".into())
+        );
+    }
+
+    #[test]
+    fn parse_mail_from_uppercase() {
+        assert_eq!(
+            parse_mail_from("FROM:<a@b.com>"),
+            Some("a@b.com".into())
+        );
+    }
+
+    #[test]
+    fn parse_mail_from_lowercase_keyword() {
+        assert_eq!(
+            parse_mail_from("from:<a@b.com>"),
+            Some("a@b.com".into())
+        );
+    }
+
+    #[test]
+    fn parse_mail_from_null_sender() {
+        assert_eq!(parse_mail_from("FROM:<>"), Some("".into()));
+    }
+
+    #[test]
+    fn parse_mail_from_no_brackets() {
+        assert_eq!(
+            parse_mail_from("FROM:sender@example.com"),
+            Some("sender@example.com".into())
+        );
+    }
+
+    #[test]
+    fn parse_mail_from_missing_prefix() {
+        assert_eq!(parse_mail_from("sender@example.com"), None);
+    }
+
+    #[test]
+    fn parse_mail_from_empty() {
+        assert_eq!(parse_mail_from(""), None);
+    }
+
+    /// Regression: multi-byte Unicode character straddling the prefix-length
+    /// byte boundary must not panic (`strip_prefix_ci` previously used an
+    /// unchecked byte-index slice that panicked on non-ASCII input).
+    ///
+    /// "FROM\u{590}:..." — U+0590 is encoded as 2 bytes (0xD6 0x90); its
+    /// first byte sits at index 4, so `&s[..5]` would land mid-codepoint.
+    #[test]
+    fn parse_mail_from_multibyte_char_at_prefix_boundary_does_not_panic() {
+        // U+0590 HEBREW ACCENT ETNAHTA — 2 UTF-8 bytes, straddles byte 5
+        let input = "FROM\u{590}:rest";
+        assert_eq!(parse_mail_from(input), None); // no panic
+    }
+
+    #[test]
+    fn parse_rcpt_to_multibyte_char_at_prefix_boundary_does_not_panic() {
+        let input = "TO\u{590}:rest"; // U+0590 straddles byte 3 ("TO:" is 3 bytes)
+        assert_eq!(parse_rcpt_to(input), None); // no panic
+    }
+
+    // ── parse_rcpt_to ────────────────────────────────────────────────────
+
+    #[test]
+    fn parse_rcpt_to_standard() {
+        assert_eq!(
+            parse_rcpt_to("TO:<rcpt@example.com>"),
+            Some("rcpt@example.com".into())
+        );
+    }
+
+    #[test]
+    fn parse_rcpt_to_lowercase_keyword() {
+        assert_eq!(
+            parse_rcpt_to("to:<rcpt@example.com>"),
+            Some("rcpt@example.com".into())
+        );
+    }
+
+    #[test]
+    fn parse_rcpt_to_no_brackets() {
+        assert_eq!(
+            parse_rcpt_to("TO:rcpt@example.com"),
+            Some("rcpt@example.com".into())
+        );
+    }
+
+    #[test]
+    fn parse_rcpt_to_missing_prefix() {
+        assert_eq!(parse_rcpt_to("rcpt@example.com"), None);
+    }
+
+    // ── read_data ────────────────────────────────────────────────────────
+
+    fn make_reader(s: &str) -> BufReader<std::io::Cursor<Vec<u8>>> {
+        BufReader::new(std::io::Cursor::new(s.as_bytes().to_vec()))
+    }
+
+    #[tokio::test]
+    async fn read_data_simple_message() {
+        let mut r = make_reader("Hello\r\n.\r\n");
+        let result = read_data(&mut r, 1024, Duration::from_secs(5)).await;
+        assert_eq!(result.unwrap(), b"Hello\r\n");
+    }
+
+    #[tokio::test]
+    async fn read_data_empty_message() {
+        let mut r = make_reader(".\r\n");
+        let result = read_data(&mut r, 1024, Duration::from_secs(5)).await;
+        assert_eq!(result.unwrap(), b"");
+    }
+
+    #[tokio::test]
+    async fn read_data_dot_stuffed_line() {
+        let mut r = make_reader("..leading dot\r\n.\r\n");
+        let body = read_data(&mut r, 1024, Duration::from_secs(5)).await.unwrap();
+        assert_eq!(body, b".leading dot\r\n");
+    }
+
+    #[tokio::test]
+    async fn read_data_multiple_dot_stuffed_lines() {
+        let mut r = make_reader("..a\r\n..b\r\n.\r\n");
+        let body = read_data(&mut r, 1024, Duration::from_secs(5)).await.unwrap();
+        assert_eq!(body, b".a\r\n.b\r\n");
+    }
+
+    #[tokio::test]
+    async fn read_data_non_stuffed_single_dot_in_body() {
+        // A line starting with a single dot but followed by other chars is NOT
+        // the terminator and should be stored as-is.
+        let mut r = make_reader(".notterm\r\n.\r\n");
+        let body = read_data(&mut r, 1024, Duration::from_secs(5)).await.unwrap();
+        assert_eq!(body, b".notterm\r\n");
+    }
+
+    #[tokio::test]
+    async fn read_data_too_large() {
+        let line = "X".repeat(100) + "\r\n";
+        let terminator = ".\r\n";
+        let input = line.repeat(20) + terminator; // > 1000 bytes, limit is 500
+        let mut r = make_reader(&input);
+        let result = read_data(&mut r, 500, Duration::from_secs(5)).await;
+        assert!(matches!(result, Err(DataError::TooLarge)));
+    }
+
+    #[tokio::test]
+    async fn read_data_eof_before_terminator() {
+        let mut r = make_reader("body without terminator");
+        let result = read_data(&mut r, 1024, Duration::from_secs(5)).await;
+        assert!(matches!(result, Err(DataError::Io(_))));
+    }
+
+    #[tokio::test]
+    async fn read_data_timeout() {
+        use tokio::io::AsyncWriteExt;
+        // Use a duplex stream: write end is held but nothing more is written,
+        // so the reader will block until the very short timeout fires.
+        let (client, server) = tokio::io::duplex(1024);
+        let mut reader = BufReader::new(server);
+        // Write start of message body but never the terminator.
+        let mut writer = client;
+        writer.write_all(b"partial body\r\n").await.unwrap();
+
+        let result = read_data(&mut reader, 1024, Duration::from_millis(50)).await;
+        assert!(matches!(result, Err(DataError::Timeout)));
+    }
+
+    #[tokio::test]
+    async fn read_data_multiline_message() {
+        let mut r = make_reader("Line one\r\nLine two\r\nLine three\r\n.\r\n");
+        let body = read_data(&mut r, 1024, Duration::from_secs(5)).await.unwrap();
+        assert_eq!(body, b"Line one\r\nLine two\r\nLine three\r\n");
+    }
 }

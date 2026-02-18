@@ -1,12 +1,66 @@
 use anyhow::{Context, Result};
+use async_trait::async_trait;
 use deadpool_postgres::{Config as PoolConfig, Pool, Runtime};
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio_postgres::NoTls;
 
 use crate::config::DatabaseConfig;
 use crate::credentials;
 use crate::smtp::session::TlsInfo;
+
+/// Abstraction over the email storage backend.
+///
+/// Using a trait lets integration tests supply an in-memory implementation
+/// without requiring a real PostgreSQL instance.
+#[async_trait]
+pub trait EmailStore: Send + Sync {
+    async fn insert_email(
+        &self,
+        remote_addr: IpAddr,
+        tls_info: Option<&TlsInfo>,
+        envelope_from: &str,
+        envelope_to: &str,
+        ehlo_domain: Option<&str>,
+        raw_message: &[u8],
+    ) -> Result<i64>;
+}
+
+/// Production implementation backed by a deadpool-postgres `Pool`.
+pub struct PgEmailStore {
+    pool: Pool,
+}
+
+impl PgEmailStore {
+    pub fn new(pool: Pool) -> Arc<Self> {
+        Arc::new(Self { pool })
+    }
+}
+
+#[async_trait]
+impl EmailStore for PgEmailStore {
+    async fn insert_email(
+        &self,
+        remote_addr: IpAddr,
+        tls_info: Option<&TlsInfo>,
+        envelope_from: &str,
+        envelope_to: &str,
+        ehlo_domain: Option<&str>,
+        raw_message: &[u8],
+    ) -> Result<i64> {
+        insert_email_into_pool(
+            &self.pool,
+            remote_addr,
+            tls_info,
+            envelope_from,
+            envelope_to,
+            ehlo_domain,
+            raw_message,
+        )
+        .await
+    }
+}
 
 /// Create the database connection pool, reading the connection string from
 /// a systemd credential.
@@ -54,7 +108,7 @@ pub async fn create_pool(config: &DatabaseConfig) -> Result<Pool> {
 }
 
 /// Insert a received email into the database.  Returns the generated row id.
-pub async fn insert_email(
+async fn insert_email_into_pool(
     pool: &Pool,
     remote_addr: IpAddr,
     tls_info: Option<&TlsInfo>,
